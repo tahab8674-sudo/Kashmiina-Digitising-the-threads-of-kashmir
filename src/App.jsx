@@ -19,7 +19,7 @@ export default function App() {
   const chooseRole = value => {
     setRole(value);
     setRoleOpen(false);
-    setNotice(`You selected ${value}. Account registration and sign-in will be added in the next development stage.`);
+    setNotice("");
   };
 
   return <div>
