@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { supabase } from "./lib/supabase.js";
 import { ArrowRight, Menu, X, Search, MapPin, Clock3, IndianRupee, HandHeart, Palette, ShieldCheck, Mail } from "lucide-react";
 
 const sampleWork = [
@@ -13,7 +14,57 @@ export default function App() {
   const [role, setRole] = useState("Artisan");
   const [search, setSearch] = useState("");
   const [notice, setNotice] = useState("");
+  const [session, setSession] = useState(null);
+  const [profile, setProfile] = useState(null);
+  const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [authError, setAuthError] = useState("");
   const listings = useMemo(() => sampleWork.filter(item => (item.title + item.area + item.detail).toLowerCase().includes(search.toLowerCase())), [search]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    const loadProfile = async user => {
+      if (!user) { if (active) setProfile(null); return; }
+      const { data, error } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
+      if (!active) return;
+      if (error) setAuthError(error.message);
+      setProfile(data || null);
+      setFullName(data?.full_name || user.user_metadata?.full_name || "");
+      setPhone(data?.phone || "");
+    };
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setSession(data.session);
+      if (data.session?.user) loadProfile(data.session.user);
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      if (nextSession?.user) setTimeout(() => loadProfile(nextSession.user), 0);
+      else setProfile(null);
+    });
+    return () => { active = false; listener.subscription.unsubscribe(); };
+  }, []);
+
+  const signInWithGoogle = async () => {
+    if (!supabase) { setAuthError("Supabase is not configured. Check the two Cloudflare environment variables."); return; }
+    setAuthLoading(true); setAuthError("");
+    const { error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: window.location.origin } });
+    if (error) { setAuthError(error.message); setAuthLoading(false); }
+  };
+
+  const saveProfile = async event => {
+    event.preventDefault();
+    if (!session?.user || !supabase) return;
+    setProfileLoading(true); setAuthError("");
+    const { data, error } = await supabase.from("profiles").insert({ id: session.user.id, full_name: fullName.trim(), phone: phone.trim() || null, role }).select().single();
+    if (error) setAuthError(error.message); else { setProfile(data); setRoleOpen(false); setNotice("Your Kashmiina profile has been created."); }
+    setProfileLoading(false);
+  };
+
+  const signOut = async () => { if (supabase) await supabase.auth.signOut(); setSession(null); setProfile(null); setRoleOpen(false); };
 
   const closeMenu = () => setMenuOpen(false);
   const chooseRole = value => {
@@ -28,7 +79,7 @@ export default function App() {
       <button className="menu-toggle" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu">{menuOpen ? <X/> : <Menu/>}</button>
       <nav className={menuOpen ? "nav open" : "nav"}>
         <a href="#about" onClick={closeMenu}>About</a><a href="#how" onClick={closeMenu}>How it works</a><a href="#work" onClick={closeMenu}>Explore work</a><a href="#founder" onClick={closeMenu}>Founder</a>
-        <button className="nav-cta" onClick={() => {setRoleOpen(true); closeMenu();}}>Get started <ArrowRight size={16}/></button>
+        <button className="nav-cta" onClick={() => {setRoleOpen(true); closeMenu();}}>{session ? "My account" : "Get started"} <ArrowRight size={16}/></button>
       </nav>
     </header>
 
@@ -38,7 +89,7 @@ export default function App() {
           <span className="eyebrow">ROOTED IN KASHMIR · MADE FOR THE WORLD</span>
           <h1>Every thread has a story.<br/><em>Let the world</em> discover it.</h1>
           <p>Kashmiina brings together the people behind Kashmir's beautiful Sozni embroidery — connecting Artisans with skilled Sozankaars through one simple platform.</p>
-          <div className="hero-actions"><button className="primary" onClick={() => setRoleOpen(true)}>Join Kashmiina <ArrowRight size={17}/></button><a className="text-link" href="#how">Discover how it works</a></div>
+          <div className="hero-actions"><button className="primary" onClick={() => setRoleOpen(true)}>{session ? "My account" : "Join Kashmiina"} <ArrowRight size={17}/></button><a className="text-link" href="#how">Discover how it works</a></div>
           <div className="hero-note"><MapPin size={16}/> Starting in Ganderbal, Kashmir</div>
         </div>
         <div className="hero-art">
@@ -71,8 +122,11 @@ export default function App() {
       <section className="closing"><div className="section-kicker">OUR JOURNEY STARTS HERE</div><h2>Let's carry the craft <em>forward.</em></h2><p>Join the early Kashmiina community as we build a digital home for Sozni craftsmanship.</p><button className="light-button" onClick={() => setRoleOpen(true)}>Get started <ArrowRight size={17}/></button><small>Initial launch area: Ganderbal, Jammu & Kashmir</small></section>
     </main>
 
-    <footer><a className="brand footer-brand" href="#home"><span className="brand-mark">K</span><span>KASHMIINA<small>DIGITIZING THE THREADS OF KASHMIR</small></span></a><div className="footer-links"><a href="#about">About</a><a href="#how">How it works</a><a href="mailto:hello@kashmiina.example"><Mail size={14}/> Contact</a></div><p>© {new Date().getFullYear()} Kashmiina. A project celebrating Kashmiri craftsmanship.</p><p className="footer-disclaimer">Preview website. Sign-in, listings, payments and delivery features are not active yet.</p></footer>
+    <footer><a className="brand footer-brand" href="#home"><span className="brand-mark">K</span><span>KASHMIINA<small>DIGITIZING THE THREADS OF KASHMIR</small></span></a><div className="footer-links"><a href="#about">About</a><a href="#how">How it works</a><a href="mailto:hello@kashmiina.example"><Mail size={14}/> Contact</a></div><p>© {new Date().getFullYear()} Kashmiina. A project celebrating Kashmiri craftsmanship.</p><p className="footer-disclaimer">Google sign-in is enabled for account access. Assignment, payment and delivery features are still in development.</p></footer>
 
-    {roleOpen && <div className="modal-backdrop" onClick={() => setRoleOpen(false)}><div className="modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setRoleOpen(false)} aria-label="Close"><X/></button><div className="section-kicker">WELCOME TO KASHMIINA</div><h2>How would you like to join?</h2><p>Choose the role that describes your work.</p><button className="role-choice" onClick={() => chooseRole("Artisan")}><span><b>Artisan</b><small>I have Sozni work and want to assign it to a Sozankaar.</small></span><ArrowRight/></button><button className="role-choice" onClick={() => chooseRole("Sozankaar")}><span><b>Sozankaar</b><small>I do Sozni embroidery and want to find work.</small></span><ArrowRight/></button><small className="modal-foot">This is a preview. Secure sign-in and profile creation are coming later.</small></div></div>}
+    {roleOpen && <div className="modal-backdrop" onClick={() => setRoleOpen(false)}><div className="modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setRoleOpen(false)} aria-label="Close"><X/></button><div className="section-kicker">WELCOME TO KASHMIINA</div>
+      {session && profile ? <><h2>Welcome to Kashmiina</h2><p>Signed in as {session.user.email}</p><p><b>{profile.full_name}</b><br/>{profile.role}{profile.phone ? " • " + profile.phone : ""}</p><button className="primary" onClick={signOut}>Sign out</button></> : session && !profile ? <><h2>Complete your profile</h2><p>Choose your role carefully. Your account role is fixed after registration.</p><form onSubmit={saveProfile}><label>Full name</label><input required value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Your full name"/><label>Phone number (optional)</label><input value={phone} onChange={e => setPhone(e.target.value)} placeholder="Your phone number"/><label>Your role</label><select value={role} onChange={e => setRole(e.target.value)}><option>Artisan</option><option>Sozankaar</option></select><button className="primary" type="submit" disabled={profileLoading}>{profileLoading ? "Saving..." : "Create profile"}</button></form></> : <><h2>Sign in to Kashmiina</h2><p>Use your Google account to continue. You can then create your Artisan or Sozankaar profile.</p><button className="primary" onClick={signInWithGoogle} disabled={authLoading}>{authLoading ? "Connecting..." : "Continue with Google"} <ArrowRight size={17}/></button><small className="modal-foot">Choose one role when creating your profile. Sign-in does not yet enable assignment, payment or delivery features.</small></>}
+      {authError && <p role="alert" style={{color:"#a33",fontSize:"12px",marginTop:"14px"}}>{authError}</p>}
+    </div></div>}
   </div>;
 }
