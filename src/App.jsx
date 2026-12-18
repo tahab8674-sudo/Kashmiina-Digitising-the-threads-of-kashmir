@@ -38,11 +38,11 @@ export default function App() {
     supabase.auth.getSession().then(({ data }) => {
       if (!active) return;
       setSession(data.session);
-      if (data.session?.user) loadProfile(data.session.user);
+      if (data.session?.user) { setRoleOpen(true); loadProfile(data.session.user); }
     });
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
-      if (nextSession?.user) setTimeout(() => loadProfile(nextSession.user), 0);
+      if (nextSession?.user) { setRoleOpen(true); setTimeout(() => loadProfile(nextSession.user), 0); }
       else setProfile(null);
     });
     return () => { active = false; listener.subscription.unsubscribe(); };
