@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
-import { supabase } from "./lib/supabase";
+import { useMemo, useState } from "react";
 import { ArrowRight, Menu, X, Search, MapPin, Clock3, IndianRupee, HandHeart, Palette, ShieldCheck, Mail } from "lucide-react";
 
 const sampleWork = [
@@ -14,64 +13,13 @@ export default function App() {
   const [role, setRole] = useState("Artisan");
   const [search, setSearch] = useState("");
   const [notice, setNotice] = useState("");
-  const [authLoading, setAuthLoading] = useState(false);
-
-  useEffect(() => {
-    if (!supabase) return;
-    let alive = true;
-    const saveProfile = async session => {
-      if (!session || !alive) return;
-      const pendingRole = localStorage.getItem("kashmiina_pending_role");
-      if (!pendingRole) {
-        setNotice("You're signed in with Google. Your Kashmiina profile still needs to be completed.");
-        return;
-      }
-      const fullName = session.user.user_metadata?.full_name || session.user.user_metadata?.name || session.user.email?.split("@")[0] || "Kashmiina user";
-      const { error } = await supabase.from("profiles").insert({
-        id: session.user.id,
-        full_name: fullName,
-        role: pendingRole
-      });
-      if (!alive) return;
-      if (error && error.code !== "23505") {
-        setNotice("Google sign-in worked, but profile saving failed: " + error.message);
-      } else {
-        localStorage.removeItem("kashmiina_pending_role");
-        setRole(pendingRole);
-        setRoleOpen(false);
-        setNotice("Welcome to Kashmiina, " + fullName + "! Your " + pendingRole + " profile is saved.");
-      }
-    };
-    supabase.auth.getSession().then(({ data }) => saveProfile(data.session));
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session) setTimeout(() => saveProfile(session), 0);
-    });
-    return () => { alive = false; subscription.unsubscribe(); };
-  }, []);
-
-  const signInWithGoogle = async selectedRole => {
-    if (!supabase) {
-      setNotice("Supabase is not configured. Check the Cloudflare environment variables.");
-      return;
-    }
-    setAuthLoading(true);
-    localStorage.setItem("kashmiina_pending_role", selectedRole);
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: window.location.origin }
-    });
-    if (error) {
-      localStorage.removeItem("kashmiina_pending_role");
-      setAuthLoading(false);
-      setNotice("Google sign-in could not start: " + error.message);
-    }
-  };
   const listings = useMemo(() => sampleWork.filter(item => (item.title + item.area + item.detail).toLowerCase().includes(search.toLowerCase())), [search]);
 
   const closeMenu = () => setMenuOpen(false);
   const chooseRole = value => {
     setRole(value);
-    signInWithGoogle(value);
+    setRoleOpen(false);
+    setNotice(`You selected ${value}. Account registration and sign-in will be added in the next development stage.`);
   };
 
   return <div>
@@ -125,7 +73,7 @@ export default function App() {
 
     <footer><a className="brand footer-brand" href="#home"><span className="brand-mark">K</span><span>KASHMIINA<small>DIGITIZING THE THREADS OF KASHMIR</small></span></a><div className="footer-links"><a href="#about">About</a><a href="#how">How it works</a><a href="mailto:hello@kashmiina.example"><Mail size={14}/> Contact</a></div><p>© {new Date().getFullYear()} Kashmiina. A project celebrating Kashmiri craftsmanship.</p><p className="footer-disclaimer">Preview website. Sign-in, listings, payments and delivery features are not active yet.</p></footer>
 
-    {roleOpen && <div className="modal-backdrop" onClick={() => setRoleOpen(false)}><div className="modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setRoleOpen(false)} aria-label="Close"><X/></button><div className="section-kicker">WELCOME TO KASHMIINA</div><h2>How would you like to join?</h2><p>Choose your role. You will then continue securely with Google.</p>{authLoading && <p role="status">Connecting to Google…</p>}<button className="role-choice" disabled={authLoading} onClick={() => chooseRole("Artisan")}><span><b>Artisan</b><small>I have Sozni work and want to assign it to a Sozankaar.</small></span><ArrowRight/></button><button className="role-choice" disabled={authLoading} onClick={() => chooseRole("Sozankaar")}><span><b>Sozankaar</b><small>I do Sozni embroidery and want to find work.</small></span><ArrowRight/></button><small className="modal-foot">Your Google account will be used to sign in. Your role cannot be changed after registration.</small></div></div>}
+    {roleOpen && <div className="modal-backdrop" onClick={() => setRoleOpen(false)}><div className="modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setRoleOpen(false)} aria-label="Close"><X/></button><div className="section-kicker">WELCOME TO KASHMIINA</div><h2>How would you like to join?</h2><p>Choose the role that describes your work.</p><button className="role-choice" onClick={() => chooseRole("Artisan")}><span><b>Artisan</b><small>I have Sozni work and want to assign it to a Sozankaar.</small></span><ArrowRight/></button><button className="role-choice" onClick={() => chooseRole("Sozankaar")}><span><b>Sozankaar</b><small>I do Sozni embroidery and want to find work.</small></span><ArrowRight/></button><small className="modal-foot">This is a preview. Secure sign-in and profile creation are coming later.</small></div></div>}
     {notice && <div className="toast" role="status"><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss"><X size={16}/></button></div>}
   </div>;
 }
