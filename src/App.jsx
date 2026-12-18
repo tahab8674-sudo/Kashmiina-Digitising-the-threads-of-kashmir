@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowRight, Menu, X, Search, MapPin, Clock3, IndianRupee, HandHeart, Palette, ShieldCheck, Instagram, Mail } from "lucide-react";
+import { ArrowRight, Menu, X, Search, MapPin, Clock3, IndianRupee, HandHeart, Palette, ShieldCheck, Mail } from "lucide-react";
 
 const sampleWork = [
   { id: 1, title: "Paisley motif Sozni embroidery", area: "Ganderbal", wage: "₹1,200", deadline: "10 days", detail: "Traditional paisley pattern on a pashmina piece. Experience with fine Sozni work preferred.", tag: "Sample listing" },
