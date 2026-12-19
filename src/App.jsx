@@ -1,132 +1,167 @@
-import { useEffect, useMemo, useState } from "react";
-import { supabase } from "./lib/supabase.js";
-import { ArrowRight, Menu, X, Search, MapPin, Clock3, IndianRupee, HandHeart, Palette, ShieldCheck, Mail } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { supabase, supabaseReady } from "./lib/supabase.js";
 
-const sampleWork = [
-  { id: 1, title: "Paisley motif Sozni embroidery", area: "Ganderbal", wage: "₹1,200", deadline: "10 days", detail: "Traditional paisley pattern on a pashmina piece. Experience with fine Sozni work preferred.", tag: "Sample listing" },
-  { id: 2, title: "Floral border embroidery", area: "Ganderbal", wage: "₹850", deadline: "7 days", detail: "Floral border design requiring careful, detailed hand embroidery.", tag: "Sample listing" },
-  { id: 3, title: "Classic kani-inspired motif", area: "Ganderbal", wage: "₹1,500", deadline: "14 days", detail: "A detailed motif for a traditional Kashmiri textile piece.", tag: "Sample listing" }
-];
+const money = value => "₹" + Number(value || 0).toLocaleString("en-IN");
+const dateText = value => value ? new Date(value).toLocaleDateString("en-IN") : "Flexible";
 
 export default function App() {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [roleOpen, setRoleOpen] = useState(false);
-  const [role, setRole] = useState("Artisan");
-  const [search, setSearch] = useState("");
-  const [notice, setNotice] = useState("");
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
+  const [assignments, setAssignments] = useState([]);
+  const [requests, setRequests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [showAccount, setShowAccount] = useState(false);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
-  const [authLoading, setAuthLoading] = useState(false);
-  const [profileLoading, setProfileLoading] = useState(false);
-  const [authError, setAuthError] = useState("");
-  const listings = useMemo(() => sampleWork.filter(item => (item.title + item.area + item.detail).toLowerCase().includes(search.toLowerCase())), [search]);
+  const [role, setRole] = useState("Artisan");
+  const [showCreate, setShowCreate] = useState(false);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [wage, setWage] = useState("");
+  const [deadline, setDeadline] = useState("");
+  const [area, setArea] = useState("Ganderbal");
 
-  useEffect(() => {
-    if (!supabase) return;
-    let active = true;
-    const loadProfile = async user => {
-      if (!user) { if (active) setProfile(null); return; }
-      const { data, error } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
-      if (!active) return;
-      if (error) setAuthError(error.message);
-      setProfile(data || null);
-      setFullName(data?.full_name || user.user_metadata?.full_name || "");
-      setPhone(data?.phone || "");
-    };
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      setSession(data.session);
-      if (data.session?.user) { setRoleOpen(true); loadProfile(data.session.user); }
-    });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
-      if (nextSession?.user) { setRoleOpen(true); setTimeout(() => loadProfile(nextSession.user), 0); }
-      else setProfile(null);
-    });
-    return () => { active = false; listener.subscription.unsubscribe(); };
+  const loadUserData = useCallback(async user => {
+    if (!user || !supabase) { setProfile(null); setAssignments([]); setRequests([]); return; }
+    const profileResult = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
+    if (profileResult.error) throw profileResult.error;
+    setProfile(profileResult.data || null);
+    setFullName(profileResult.data?.full_name || user.user_metadata?.full_name || user.email || "");
+    setPhone(profileResult.data?.phone || "");
+    if (!profileResult.data) return;
+    const assignmentResult = profileResult.data.role === "Artisan"
+      ? await supabase.from("assignments").select("*").eq("artisan_id", user.id).order("created_at", { ascending: false })
+      : await supabase.from("assignments").select("*").eq("status", "Published").order("created_at", { ascending: false });
+    if (assignmentResult.error) throw assignmentResult.error;
+    setAssignments(assignmentResult.data || []);
+    const requestResult = profileResult.data.role === "Artisan"
+      ? await supabase.from("assignment_requests").select("*, assignments(title)").eq("artisan_id", user.id).order("created_at", { ascending: false })
+      : await supabase.from("assignment_requests").select("*, assignments(title)").eq("sozankaar_id", user.id).order("created_at", { ascending: false });
+    if (requestResult.error) throw requestResult.error;
+    setRequests(requestResult.data || []);
   }, []);
 
-  const signInWithGoogle = async () => {
-    if (!supabase) { setAuthError("Supabase is not configured. Check the two Cloudflare environment variables."); return; }
-    setAuthLoading(true); setAuthError("");
-    const { error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: window.location.origin } });
-    if (error) { setAuthError(error.message); setAuthLoading(false); }
+  useEffect(() => {
+    if (!supabase) { setLoading(false); return; }
+    let alive = true;
+    const start = async () => {
+      try {
+        const { data, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError) throw sessionError;
+        if (!alive) return;
+        setSession(data.session);
+        if (data.session?.user) await loadUserData(data.session.user);
+      } catch (e) { if (alive) setError(e.message || "Could not load your account."); }
+      finally { if (alive) setLoading(false); }
+    };
+    start();
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!alive) return;
+      setSession(nextSession);
+      if (!nextSession) { setProfile(null); setAssignments([]); setRequests([]); setLoading(false); }
+      else Promise.resolve().then(() => loadUserData(nextSession.user)).catch(e => alive && setError(e.message || "Could not load profile."));
+    });
+    return () => { alive = false; authListener.subscription.unsubscribe(); };
+  }, [loadUserData]);
+
+  const signIn = async () => {
+    if (!supabase) return setError("Supabase is not connected. Check the two VITE_ environment variables in Cloudflare.");
+    setBusy(true); setError("");
+    const { error: authError } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: window.location.origin } });
+    if (authError) { setError(authError.message); setBusy(false); }
   };
 
   const saveProfile = async event => {
     event.preventDefault();
     if (!session?.user || !supabase) return;
-    setProfileLoading(true); setAuthError("");
-    const { data, error } = await supabase.from("profiles").insert({ id: session.user.id, full_name: fullName.trim(), phone: phone.trim() || null, role }).select().single();
-    if (error) setAuthError(error.message); else { setProfile(data); setRoleOpen(false); setNotice("Your Kashmiina profile has been created."); }
-    setProfileLoading(false);
+    setBusy(true); setError("");
+    const { data, error: saveError } = await supabase.from("profiles").insert({
+      id: session.user.id, full_name: fullName.trim(), phone: phone.trim() || null, role
+    }).select().single();
+    if (saveError) setError(saveError.message);
+    else { setProfile(data); setShowAccount(false); setMessage("Your profile is ready."); await loadUserData(session.user); }
+    setBusy(false);
   };
 
-  const signOut = async () => { if (supabase) await supabase.auth.signOut(); setSession(null); setProfile(null); setRoleOpen(false); };
-
-  const closeMenu = () => setMenuOpen(false);
-  const chooseRole = value => {
-    setRole(value);
-    setRoleOpen(false);
-    setNotice("");
+  const createAssignment = async event => {
+    event.preventDefault();
+    if (!session?.user || profile?.role !== "Artisan") return;
+    setBusy(true); setError(""); setMessage("");
+    const { error: insertError } = await supabase.from("assignments").insert({
+      artisan_id: session.user.id, title: title.trim(), description: description.trim(),
+      wage: Number(wage), deadline: deadline || null, area, status: "Published"
+    });
+    if (insertError) setError(insertError.message);
+    else { setTitle(""); setDescription(""); setWage(""); setDeadline(""); setShowCreate(false); setMessage("Your assignment is published."); await loadUserData(session.user); }
+    setBusy(false);
   };
 
-  return <div>
-    <header className="header">
-      <a className="brand" href="#home" onClick={closeMenu}><span className="brand-mark">K</span><span>KASHMIINA<small>CRAFT • CULTURE • CONNECTION</small></span></a>
-      <button className="menu-toggle" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu">{menuOpen ? <X/> : <Menu/>}</button>
-      <nav className={menuOpen ? "nav open" : "nav"}>
-        <a href="#about" onClick={closeMenu}>About</a><a href="#how" onClick={closeMenu}>How it works</a><a href="#work" onClick={closeMenu}>Explore work</a><a href="#founder" onClick={closeMenu}>Founder</a>
-        <button className="nav-cta" onClick={() => {setRoleOpen(true); closeMenu();}}>{session ? "My account" : "Get started"} <ArrowRight size={16}/></button>
-      </nav>
+  const requestAssignment = async assignment => {
+    if (!session?.user) return;
+    setBusy(true); setError(""); setMessage("");
+    const { error: requestError } = await supabase.from("assignment_requests").insert({
+      assignment_id: assignment.id, artisan_id: assignment.artisan_id, sozankaar_id: session.user.id, status: "Pending"
+    });
+    if (requestError) setError(requestError.message);
+    else { setMessage("Your request has been sent."); await loadUserData(session.user); }
+    setBusy(false);
+  };
+
+  const updateRequest = async (request, status) => {
+    setBusy(true); setError(""); setMessage("");
+    const { error: updateError } = await supabase.from("assignment_requests").update({ status }).eq("id", request.id);
+    if (updateError) setError(updateError.message);
+    else { setMessage("Request updated."); await loadUserData(session.user); }
+    setBusy(false);
+  };
+
+  const signOut = async () => { await supabase?.auth.signOut(); setShowAccount(false); };
+
+  return <div className="site">
+    <header className="topbar">
+      <a className="brand" href="#top"><span className="brand-icon">K</span><span>KASHMIINA<small>DIGITIZING THE THREADS OF KASHMIR</small></span></a>
+      <nav><a href="#about">Our purpose</a><a href="#how">How it works</a><a href="#work">Explore work</a></nav>
+      <button className="button button-dark" onClick={() => session ? setShowAccount(true) : signIn()}>{session ? "My account" : "Sign in"}</button>
     </header>
 
-    <main id="home">
+    <main id="top">
       <section className="hero">
         <div className="hero-copy">
-          <span className="eyebrow">ROOTED IN KASHMIR · MADE FOR THE WORLD</span>
-          <h1>Every thread has a story.<br/><em>Let the world</em> discover it.</h1>
-          <p>Kashmiina brings together the people behind Kashmir's beautiful Sozni embroidery — connecting Artisans with skilled Sozankaars through one simple platform.</p>
-          <div className="hero-actions"><button className="primary" onClick={() => setRoleOpen(true)}>{session ? "My account" : "Join Kashmiina"} <ArrowRight size={17}/></button><a className="text-link" href="#how">Discover how it works</a></div>
-          <div className="hero-note"><MapPin size={16}/> Starting in Ganderbal, Kashmir</div>
+          <span className="eyebrow">KASHMIRI CRAFT · LOCAL CONNECTION · NEW OPPORTUNITY</span>
+          <h1>Every thread carries a story.<br/><i>Let it travel further.</i></h1>
+          <p>Kashmiina connects Artisans who have Sozni work with skilled Sozankaars who bring each piece to life — starting in Ganderbal.</p>
+          <div className="hero-actions"><button className="button button-gold" onClick={() => session ? setShowAccount(true) : signIn()}>Join Kashmiina <span>↗</span></button><a href="#how" className="underlink">Discover how it works</a></div>
+          <div className="launch-note">⌖ &nbsp; Launching in Ganderbal, Jammu & Kashmir</div>
         </div>
-        <div className="hero-art">
-          <div className="art-frame"><div className="art-top">THE ART OF SOZNI</div><div className="motif">✿</div><div className="art-caption">Handcrafted in Kashmir<br/><strong>Tradition in every stitch</strong></div></div>
-          <span className="floating-note">A living heritage<br/><b>Since generations</b></span>
-        </div>
+        <div className="hero-art"><div className="fabric"><span className="fabric-label">THE ART OF SOZNI</span><div className="flower">✿</div><span className="fabric-caption">A heritage stitched by hand</span></div><div className="floating-card">CRAFTED IN KASHMIR<br/><b>Made to be cherished</b></div></div>
       </section>
 
-      <section className="trust-strip"><span>CELEBRATING KASHMIRI CRAFT</span><span>CONNECTING LOCAL TALENT</span><span>BUILDING A DIGITAL FUTURE</span></section>
+      <section className="ticker"><span>CELEBRATING KASHMIRI CRAFT</span><span>CONNECTING LOCAL TALENT</span><span>BUILDING A DIGITAL FUTURE</span></section>
+      <section className="section intro" id="about"><span className="eyebrow">OUR PURPOSE</span><h2>Tradition deserves <i>new opportunities.</i></h2><p className="lead">Kashmiina is being built to make Sozni work easier to discover, coordinate and complete — while keeping the people behind the craft at the centre.</p><div className="three"><article><b>01</b><h3>People first</h3><p>Helping Artisans and Sozankaars connect directly and clearly.</p></article><article><b>02</b><h3>Respect the craft</h3><p>Making the skill and effort behind Kashmiri embroidery more visible.</p></article><article><b>03</b><h3>Clear agreements</h3><p>Keeping work details, wages and progress visible to both sides.</p></article></div></section>
 
-      <section className="section about" id="about">
-        <div className="section-kicker">OUR PURPOSE</div><h2>Keeping tradition alive.<br/><em>Creating new possibilities.</em></h2>
-        <p className="section-lead">Kashmiina is a digital platform being built to make it easier for Artisans and Sozankaars to find each other, coordinate Sozni work, and preserve the craft for future generations.</p>
-        <div className="values"><article><span className="value-icon"><HandHeart/></span><h3>People first</h3><p>Making connections between the people who bring each piece of Sozni to life.</p></article><article><span className="value-icon"><Palette/></span><h3>Craft with pride</h3><p>Giving Kashmiri craftsmanship a place to be seen and appreciated.</p></article><article><span className="value-icon"><ShieldCheck/></span><h3>Clear coordination</h3><p>Helping both sides understand work details, agreed wages and progress.</p></article></div>
-      </section>
+      <section className="how" id="how"><div className="section"><span className="eyebrow">A SIMPLE WORKFLOW</span><h2>Two roles. <i>One shared craft.</i></h2><div className="steps"><article><b>01</b><h3>Artisan posts work</h3><p>Shares the design, details, agreed wage and deadline.</p></article><article><b>02</b><h3>Sozankaar requests</h3><p>Reviews available work and sends a request.</p></article><article><b>03</b><h3>Artisan chooses</h3><p>Reviews requests and accepts a suitable Sozankaar.</p></article><article><b>04</b><h3>Work is completed</h3><p>Both sides coordinate handover and completion.</p></article></div></div></section>
 
-      <section className="how-section" id="how"><div className="section"><div className="section-kicker">SIMPLE BY DESIGN</div><h2>How Kashmiina <em>works</em></h2><p className="section-lead">Two roles. One shared goal: bringing beautiful Sozni work to life.</p>
-        <div className="steps"><article><span>01</span><h3>Artisan posts work</h3><p>The Artisan shares the Sozni work details, photos, wage and expected deadline.</p></article><article><span>02</span><h3>Sozankaar requests</h3><p>Interested Sozankaars can review the details and request the assignment.</p></article><article><span>03</span><h3>Artisan accepts</h3><p>The Artisan reviews requests and chooses a Sozankaar for the work.</p></article><article><span>04</span><h3>Work is completed</h3><p>The Sozankaar completes the embroidery and returns it to the Artisan.</p></article></div>
-      </div></section>
+      <section className="section work" id="work">
+        <div className="section-head"><div><span className="eyebrow">KASHMIINA WORKSPACE</span><h2>{profile ? "Your " + (profile.role === "Artisan" ? "assignments" : "available work") : "Explore Sozni work"}</h2><p className="lead">{profile ? "Work connected to your Kashmiina account." : "Sign in to see live assignments and request work."}</p></div>
+        {profile?.role === "Artisan" && <button className="button button-dark" onClick={() => setShowCreate(!showCreate)}>＋ Post an assignment</button>}
+      </div>
+      {showCreate && <form className="create-form" onSubmit={createAssignment}><h3>New Sozni assignment</h3><label>Work title<input required value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. Floral border embroidery"/></label><label>Work details<textarea required rows="3" value={description} onChange={e=>setDescription(e.target.value)} placeholder="Describe the design, material and work required."/></label><div className="form-row"><label>Agreed wage (₹)<input required min="1" type="number" value={wage} onChange={e=>setWage(e.target.value)}/></label><label>Deadline<input type="date" value={deadline} onChange={e=>setDeadline(e.target.value)}/></label><label>Area<select value={area} onChange={e=>setArea(e.target.value)}><option>Ganderbal</option><option>Srinagar</option></select></label></div><button className="button button-gold" disabled={busy}>{busy ? "Publishing…" : "Publish assignment"}</button></form>}
+      {loading ? <p className="state">Loading Kashmiina…</p> : !session ? <div className="empty-state"><h3>Sign in to enter the workspace</h3><p>Use Google sign-in to create an Artisan or Sozankaar account.</p><button className="button button-dark" onClick={signIn}>Continue with Google</button></div> : !profile ? <div className="empty-state"><h3>Complete your profile</h3><p>Choose the role you will use on Kashmiina.</p><button className="button button-gold" onClick={() => setShowAccount(true)}>Set up my account</button></div> : assignments.length === 0 ? <div className="empty-state"><h3>No assignments yet</h3><p>{profile.role === "Artisan" ? "Post your first Sozni assignment when you are ready." : "New published assignments will appear here."}</p></div> : <div className="assignment-grid">{assignments.map(item=><article className="assignment" key={item.id}><span className="pill">{item.status}</span><h3>{item.title}</h3><p>{item.description}</p><div className="assignment-meta"><span>⌖ {item.area}</span><span>Deadline: {dateText(item.deadline)}</span></div><strong className="wage">{money(item.wage)}</strong>{profile.role === "Sozankaar" && <button className="button button-dark full" disabled={busy || requests.some(r=>r.assignment_id===item.id)} onClick={()=>requestAssignment(item)}>{requests.some(r=>r.assignment_id===item.id) ? "Request sent" : "Request this work"}</button>}</article>)}</div>}
+      {profile && requests.length > 0 && <div className="requests"><h3>{profile.role === "Artisan" ? "Requests received" : "Your requests"}</h3>{requests.map(r=><div className="request-row" key={r.id}><span>{r.assignments?.title || "Sozni assignment"}</span><span className="pill">{r.status}</span>{profile.role === "Artisan" && r.status === "Pending" && <div><button onClick={()=>updateRequest(r,"Accepted")} disabled={busy}>Accept</button><button onClick={()=>updateRequest(r,"Rejected")} disabled={busy}>Decline</button></div>}</div>)}</div>}
+    </section>
 
-      <section className="section work-section" id="work"><div className="work-heading"><div><div className="section-kicker">A FIRST LOOK</div><h2>Explore the <em>workplace</em></h2><p className="section-lead">A preview of the kind of Sozni assignments that can appear on Kashmiina.</p></div><span className="demo-label">DEMO LISTINGS</span></div>
-        <div className="searchbox"><Search size={18}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search sample work..." aria-label="Search sample work"/></div>
-        <div className="listing-grid">{listings.map(item => <article className="listing" key={item.id}><div className="listing-image"><span>SOZNI • KASHMIR</span><div className="mini-motif">✿</div></div><div className="listing-body"><span className="sample-tag">{item.tag}</span><h3>{item.title}</h3><p>{item.detail}</p><div className="listing-meta"><span><MapPin size={14}/>{item.area}</span><span><Clock3 size={14}/>{item.deadline}</span></div><div className="listing-bottom"><strong><IndianRupee size={16}/>{item.wage.replace("₹","")}</strong><button onClick={() => setNotice("These are sample listings only. Real assignment requests will be enabled after account and database setup.")}>View details <ArrowRight size={15}/></button></div></div></article>)}</div>
-        {listings.length === 0 && <p className="empty">No sample listings match that search.</p>}
-        <p className="demo-note">These are illustrative examples, not real or available assignments.</p>
-      </section>
-
-      <section className="founder-section" id="founder"><div className="founder-card"><div className="founder-mark">K</div><div><div className="section-kicker">THE IDEA BEHIND KASHMIINA</div><h2>Built with a love for <em>Kashmir.</em></h2><p>Kashmiina was founded by <strong>Taha Showket</strong> with a simple ambition: help Kashmiri craftsmanship reach more people while creating better connections for the people who keep these traditions alive.</p><span className="founder-sign">Taha Showket <small>Founder, Kashmiina</small></span></div></div></section>
-
-      <section className="closing"><div className="section-kicker">OUR JOURNEY STARTS HERE</div><h2>Let's carry the craft <em>forward.</em></h2><p>Join the early Kashmiina community as we build a digital home for Sozni craftsmanship.</p><button className="light-button" onClick={() => setRoleOpen(true)}>Get started <ArrowRight size={17}/></button><small>Initial launch area: Ganderbal, Jammu & Kashmir</small></section>
+    <section className="founder"><div className="founder-mark">K</div><div><span className="eyebrow">THE IDEA BEHIND KASHMIINA</span><h2>Built with a love for <i>Kashmir.</i></h2><p>Kashmiina was founded by <b>Taha Showket</b> with the ambition of helping Kashmiri craftsmanship reach more people and creating better connections for the people who keep these traditions alive.</p><span className="signature">Taha Showket <small>Founder, Kashmiina</small></span></div></section>
+    <section className="closing"><span className="eyebrow">OUR JOURNEY STARTS HERE</span><h2>Carry the craft <i>forward.</i></h2><p>Join the early Kashmiina community in Ganderbal.</p><button className="button button-gold" onClick={() => session ? setShowAccount(true) : signIn()}>Get started ↗</button></section>
     </main>
 
-    <footer><a className="brand footer-brand" href="#home"><span className="brand-mark">K</span><span>KASHMIINA<small>DIGITIZING THE THREADS OF KASHMIR</small></span></a><div className="footer-links"><a href="#about">About</a><a href="#how">How it works</a><a href="mailto:hello@kashmiina.example"><Mail size={14}/> Contact</a></div><p>© {new Date().getFullYear()} Kashmiina. A project celebrating Kashmiri craftsmanship.</p><p className="footer-disclaimer">Google sign-in is enabled for account access. Assignment, payment and delivery features are still in development.</p></footer>
+    <footer><a className="brand" href="#top"><span className="brand-icon">K</span><span>KASHMIINA<small>DIGITIZING THE THREADS OF KASHMIR</small></span></a><p>© {new Date().getFullYear()} Kashmiina. Celebrating Kashmiri craftsmanship.</p><small>Early platform version. Payments and managed delivery are not yet available.</small></footer>
 
-    {roleOpen && <div className="modal-backdrop" onClick={() => setRoleOpen(false)}><div className="modal" onClick={e => e.stopPropagation()}><button className="modal-close" onClick={() => setRoleOpen(false)} aria-label="Close"><X/></button><div className="section-kicker">WELCOME TO KASHMIINA</div>
-      {session && profile ? <><h2>Welcome to Kashmiina</h2><p>Signed in as {session.user.email}</p><p><b>{profile.full_name}</b><br/>{profile.role}{profile.phone ? " • " + profile.phone : ""}</p><button className="primary" onClick={signOut}>Sign out</button></> : session && !profile ? <><h2>Complete your profile</h2><p>Choose your role carefully. Your account role is fixed after registration.</p><form onSubmit={saveProfile}><label>Full name</label><input required value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Your full name"/><label>Phone number (optional)</label><input value={phone} onChange={e => setPhone(e.target.value)} placeholder="Your phone number"/><label>Your role</label><select value={role} onChange={e => setRole(e.target.value)}><option>Artisan</option><option>Sozankaar</option></select><button className="primary" type="submit" disabled={profileLoading}>{profileLoading ? "Saving..." : "Create profile"}</button></form></> : <><h2>Sign in to Kashmiina</h2><p>Use your Google account to continue. You can then create your Artisan or Sozankaar profile.</p><button className="primary" onClick={signInWithGoogle} disabled={authLoading}>{authLoading ? "Connecting..." : "Continue with Google"} <ArrowRight size={17}/></button><small className="modal-foot">Choose one role when creating your profile. Sign-in does not yet enable assignment, payment or delivery features.</small></>}
-      {authError && <p role="alert" style={{color:"#a33",fontSize:"12px",marginTop:"14px"}}>{authError}</p>}
-    </div></div>}
+    {(showAccount || (session && !profile && !loading)) && <div className="overlay" onClick={()=>setShowAccount(false)}><section className="dialog" onClick={e=>e.stopPropagation()}><button className="close" onClick={()=>setShowAccount(false)}>×</button>{!session ? <><span className="eyebrow">WELCOME TO KASHMIINA</span><h2>Sign in to continue</h2><p>Use your Google account to access the workspace.</p><button className="button button-dark full" onClick={signIn} disabled={busy}>{busy ? "Connecting…" : "Continue with Google"}</button></> : profile ? <><span className="eyebrow">YOUR ACCOUNT</span><h2>Hello, {profile.full_name}</h2><p>{session.user.email}</p><p><b>{profile.role}</b>{profile.phone ? " · " + profile.phone : ""}</p><button className="button button-dark full" onClick={signOut}>Sign out</button></> : <><span className="eyebrow">ONE LAST STEP</span><h2>Create your profile</h2><p>Your role is used to show the correct Kashmiina workspace.</p><form onSubmit={saveProfile}><label>Full name<input required value={fullName} onChange={e=>setFullName(e.target.value)} /></label><label>Phone number (optional)<input type="tel" value={phone} onChange={e=>setPhone(e.target.value)} placeholder="For coordination only"/></label><label>Choose your role<select value={role} onChange={e=>setRole(e.target.value)}><option>Artisan</option><option>Sozankaar</option></select></label><button className="button button-gold full" disabled={busy}>{busy ? "Saving…" : "Create profile"}</button></form></>}{error && <p className="alert">{error}</p>}</section></div>}
+    {error && !showAccount && <div className="notice error">{error}<button onClick={()=>setError("")}>×</button></div>}
+    {message && <div className="notice">{message}<button onClick={()=>setMessage("")}>×</button></div>}
+    {!supabaseReady && <div className="notice error">Supabase is not configured. Sign-in is unavailable until Cloudflare environment variables are set.</div>}
   </div>;
 }
